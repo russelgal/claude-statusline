@@ -20,21 +20,21 @@
 
 ## Установка
 
-Нужен `jq` (`brew install jq`).
-
 ```sh
-git clone https://github.com/russelgal/claude-statusline.git
-cp claude-statusline/statusline-command.sh claude-statusline/usage-fetch.sh ~/.claude/
-chmod +x ~/.claude/statusline-command.sh ~/.claude/usage-fetch.sh
+curl -fsSL https://raw.githubusercontent.com/russelgal/claude-statusline/main/install.sh | sh
 ```
 
-В `~/.claude/settings.json`:
+Скрипт кладёт `statusline-command.sh` и `usage-fetch.sh` в `~/.claude` и прописывает `statusLine` в `~/.claude/settings.json`; остальные настройки не трогает, прежний файл сохраняет рядом с суффиксом `.bak-…`. Повторный запуск обновляет скрипты. Нужен `jq` (`brew install jq`).
+
+Вручную — то же самое: скопировать оба скрипта в `~/.claude` и добавить в `settings.json`:
 
 ```json
 {
   "statusLine": { "type": "command", "command": "bash ~/.claude/statusline-command.sh" }
 }
 ```
+
+Удаление — убрать ключ `statusLine` из `settings.json` и оба скрипта из `~/.claude`.
 
 ## Лимит Fable (`usage-fetch.sh`)
 
