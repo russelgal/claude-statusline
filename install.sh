@@ -3,15 +3,16 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/russelgal/claude-statusline/main/install.sh | sh
 #
-# Кладёт скрипты в ~/.claude и прописывает statusLine в ~/.claude/settings.json.
-# Повторный запуск безопасен: обновит скрипты, settings.json не задублирует.
-# Запущенный из клона репозитория — берёт файлы рядом, а не из сети.
+# Кладёт statusline-command.sh в ~/.claude и прописывает statusLine в
+# ~/.claude/settings.json. Повторный запуск безопасен: обновит скрипт,
+# settings.json не задублирует. Запущенный из клона репозитория — берёт файл
+# рядом, а не из сети.
 set -e
 
 REPO_RAW="https://raw.githubusercontent.com/russelgal/claude-statusline/main"
 DEST="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 SETTINGS="$DEST/settings.json"
-FILES="statusline-command.sh usage-fetch.sh"
+FILES="statusline-command.sh"
 CMD="bash $DEST/statusline-command.sh"
 
 say() { printf '%s\n' "$*"; }
@@ -37,6 +38,10 @@ for f in $FILES; do
   chmod +x "$DEST/$f"
   say "→ $DEST/$f"
 done
+
+# usage-fetch.sh из прежних версий больше не нужен — его работу делает
+# statusline-command.sh --fetch-usage.
+rm -f "$DEST/usage-fetch.sh"
 
 # settings.json: правим через jq, остальные настройки не трогаем.
 if [ -f "$SETTINGS" ]; then

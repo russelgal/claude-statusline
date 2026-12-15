@@ -24,9 +24,9 @@
 curl -fsSL https://raw.githubusercontent.com/russelgal/claude-statusline/main/install.sh | sh
 ```
 
-Скрипт кладёт `statusline-command.sh` и `usage-fetch.sh` в `~/.claude` и прописывает `statusLine` в `~/.claude/settings.json`; остальные настройки не трогает, прежний файл сохраняет рядом с суффиксом `.bak-…`. Повторный запуск обновляет скрипты. Нужен `jq` (`brew install jq`).
+Скрипт кладёт `statusline-command.sh` в `~/.claude` и прописывает `statusLine` в `~/.claude/settings.json`; остальные настройки не трогает, прежний файл сохраняет рядом с суффиксом `.bak-…`. Повторный запуск обновляет скрипт. Нужен `jq` (`brew install jq`).
 
-Вручную — то же самое: скопировать оба скрипта в `~/.claude` и добавить в `settings.json`:
+Вручную — то же самое: скопировать `statusline-command.sh` в `~/.claude` и добавить в `settings.json`:
 
 ```json
 {
@@ -34,14 +34,14 @@ curl -fsSL https://raw.githubusercontent.com/russelgal/claude-statusline/main/in
 }
 ```
 
-Удаление — убрать ключ `statusLine` из `settings.json` и оба скрипта из `~/.claude`.
+Удаление — убрать ключ `statusLine` из `settings.json` и `statusline-command.sh` из `~/.claude`.
 
-## Лимит Fable (`usage-fetch.sh`)
+## Лимит Fable
 
-Во вход `statusLine` приходят только лимиты `five_hour` и `seven_day`; помодельного недельного лимита там нет. `usage-fetch.sh` раз в 2 минуты фоном берёт его из `https://api.anthropic.com/api/oauth/usage` (тот же источник, что у команды `/usage`) и кладёт в `~/.claude/cache/usage.json`; строка состояния только читает этот файл и в сеть не ходит.
+Во вход `statusLine` приходят только лимиты `five_hour` и `seven_day`; помодельного недельного лимита там нет. Скрипт раз в 2 минуты запускает сам себя фоном с ключом `--fetch-usage`, берёт его из `https://api.anthropic.com/api/oauth/usage` (тот же источник, что у команды `/usage`) и кладёт в `~/.claude/cache/usage.json`; строка состояния только читает этот файл и в сеть не ходит.
 
 - Работает на **macOS**: токен Claude Code берётся из связки ключей (`security find-generic-password -s "Claude Code-credentials"`) при каждом запуске и никуда, кроме api.anthropic.com, не отправляется. В файлах токенов нет.
-- Эндпоинт не документирован и может измениться. Без `usage-fetch.sh` строка работает, просто без шкалы `fable`.
+- Эндпоинт не документирован и может измениться. Если запрос не прошёл, строка работает, просто без шкалы `fable`.
 
 ## Скорость
 

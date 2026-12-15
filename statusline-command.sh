@@ -1,6 +1,38 @@
 #!/bin/sh
 # Claude Code statusLine — полная информация
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Фоновый режим: `statusline-command.sh --fetch-usage` забирает лимиты из
+# /api/oauth/usage — того же эндпоинта, что у команды /usage. Во вход
+# statusLine приходят только five_hour («Current session») и seven_day
+# («All models»), ПО-МОДЕЛЬНОГО ведра (Fable) там нет — проверено дампом
+# входа; в ответе эндпоинта оно лежит в limits[] с kind="weekly_scoped".
+# Запускается фоном из основного режима ниже: статус перерисовывается
+# постоянно, и сетевой запрос на этом пути повесил бы всю строку.
+if [ "$1" = "--fetch-usage" ]; then
+  DIR="$HOME/.claude/cache"
+  mkdir -p "$DIR"
+  # mkdir атомарен: пока идёт запрос, второй экземпляр просто выходит, а не
+  # лезет в сеть параллельно. Статус успевает дёрнуть нас десяток раз.
+  mkdir "$DIR/usage.lock" 2>/dev/null || exit 0
+  trap 'rmdir "$DIR/usage.lock" 2>/dev/null' EXIT INT TERM
+  # Отметку ставим СРАЗУ, до запроса: иначе неудачная попытка оставила бы
+  # кэш протухшим, и статус ломился бы в сеть на каждой перерисовке.
+  touch "$DIR/usage.stamp"
+  TOKEN=$(security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null \
+    | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
+  [ -z "$TOKEN" ] && exit 0
+  BODY=$(curl -s -m 10 \
+    -H "Authorization: Bearer $TOKEN" \
+    -H "anthropic-beta: oauth-2025-04-20" \
+    https://api.anthropic.com/api/oauth/usage 2>/dev/null)
+  # В кэш — только ответ с limits: пустой или ошибочный затёр бы прошлые
+  # цифры, и статус показал бы прочерк вместо последних известных значений.
+  printf '%s' "$BODY" | jq -e '.limits' >/dev/null 2>&1 || exit 0
+  printf '%s' "$BODY" > "$DIR/usage.json.tmp" && mv "$DIR/usage.json.tmp" "$DIR/usage.json"
+  exit 0
+fi
+
 input=$(cat)
 
 # Ширина окна. В самом входе statusLine её нет, но процессу она достаётся
@@ -56,15 +88,15 @@ fi
 
 # Недельное ведро Fable. Во входе statusLine его нет — только five_hour
 # («Current session») и seven_day («All models»), поэтому берём из кэша,
-# который наполняет usage-fetch.sh фоном. Здесь только чтение файла: сеть
-# на пути перерисовки статуса недопустима.
+# который наполняет этот же скрипт фоном (--fetch-usage, см. начало).
+# Здесь только чтение файла: сеть на пути перерисовки статуса недопустима.
 usage_cache="$HOME/.claude/cache/usage.json"
 usage_stamp="$HOME/.claude/cache/usage.stamp"
 usage_ttl=120
 now=$(date +%s)
 stamp_age=$(( now - $(stat -f %m "$usage_stamp" 2>/dev/null || echo 0) ))
 if [ "$stamp_age" -gt "$usage_ttl" ]; then
-  ( "$HOME/.claude/usage-fetch.sh" >/dev/null 2>&1 & ) 2>/dev/null
+  ( bash "$0" --fetch-usage >/dev/null 2>&1 & ) 2>/dev/null
 fi
 fable_pct=""
 if [ -f "$usage_cache" ]; then
