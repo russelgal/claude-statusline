@@ -18,11 +18,23 @@ vislen() {
   printf '%s' "$1" | sed "s/${ESC}\[[0-9;]*m//g" | wc -m | tr -d ' '
 }
 
-# Модель
-model=$(echo "$input" | jq -r '.model.display_name // .model.id // "—"')
+# Все поля входа — ОДНИМ вызовом jq: раньше их было девять, и каждая
+# перерисовка статуса платила девять запусков процесса. @sh экранирует
+# значения, eval раскладывает их по переменным.
+eval "$(printf '%s' "$input" | jq -r '@sh "
+model=\(.model.display_name // .model.id // "—")
+cwd=\(.cwd // "")
+used_pct=\(.context_window.used_percentage // "")
+remaining_pct=\(.context_window.remaining_percentage // "")
+input_tokens=\(.context_window.current_usage.input_tokens // "")
+five_pct=\(.rate_limits.five_hour.used_percentage // "")
+seven_pct=\(.rate_limits.seven_day.used_percentage // "")
+version=\(.version // "")
+vim_mode=\(.vim.mode // "")
+agent_name=\(.agent.name // "")
+transcript=\(.transcript_path // "")"' 2>/dev/null)"
 
 # Рабочая директория (сокращаем HOME до ~)
-cwd=$(echo "$input" | jq -r '.cwd // ""')
 home="$HOME"
 short_cwd="${cwd/#$home/\~}"
 
@@ -41,17 +53,6 @@ if [ -n "$cwd" ] && [ -d "$cwd" ]; then
     fi
   done
 fi
-
-# Использование контекста
-used_pct=$(echo "$input" | jq -r '.context_window.used_percentage // empty')
-remaining_pct=$(echo "$input" | jq -r '.context_window.remaining_percentage // empty')
-
-# Текущие токены из последнего вызова
-input_tokens=$(echo "$input" | jq -r '.context_window.current_usage.input_tokens // empty')
-
-# Лимиты Claude.ai
-five_pct=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty')
-seven_pct=$(echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty')
 
 # Недельное ведро Fable. Во входе statusLine его нет — только five_hour
 # («Current session») и seven_day («All models»), поэтому берём из кэша,
@@ -72,15 +73,6 @@ if [ -f "$usage_cache" ]; then
                      | first // empty' "$usage_cache" 2>/dev/null)
 fi
 
-# Версия
-version=$(echo "$input" | jq -r '.version // ""')
-
-# Vim режим
-vim_mode=$(echo "$input" | jq -r '.vim.mode // empty')
-
-# Агент
-agent_name=$(echo "$input" | jq -r '.agent.name // empty')
-
 # Текущая задача — последняя реплика пользователя из транскрипта.
 # В самом входе statusLine её нет, зато есть transcript_path. Читаем ХВОСТ
 # файла (он растёт до десятков мегабайт, а статус перерисовывается постоянно),
@@ -89,17 +81,27 @@ agent_name=$(echo "$input" | jq -r '.agent.name // empty')
 # Обрезаем длину через jq, а не cut: cut на macOS режет БАЙТЫ, и кириллица
 # разваливается на середине символа.
 task=""
-transcript=$(echo "$input" | jq -r '.transcript_path // empty')
 if [ -n "$transcript" ] && [ -f "$transcript" ]; then
-  task=$(tail -n 400 "$transcript" 2>/dev/null \
-    | jq -r 'select(.type=="user" and (.isMeta // false | not))
-             | .message.content
-             | (if type=="string" then .
-                else (map(select(.type=="text") | .text) | join(" ")) end)
-             | gsub("\\[Image #\\d+\\]"; "") | gsub("\\s+"; " ")' 2>/dev/null \
-    | grep -v '^[[:space:]]*$' | grep -v '^[[:space:]]*<' | tail -1)
-  task=$(printf '%s' "$task" \
-    | jq -Rr 'sub("^\\s+";"") | if length > 120 then .[0:120] + "…" else . end' 2>/dev/null)
+  # Хвост ~3 МБ, только строки пользователя, base64 картинок вырезан до jq:
+  # tail -n 400 тащил в jq до 10 МБ скриншотов, 66 с на каждое обновление
+  # статуса, jq висел в топе на 100% (15.12.2026). Дальше один jq: разбор,
+  # отсев служебного, последняя реплика и обрезка. Первая строка после
+  # tail -c обрезана — её глотает fromjson?.
+  # Хвост читаем dd блоками по 64 КБ: BSD tail -c на 3 МБ тратил 160 мс —
+  # больше, чем весь остальной скрипт.
+  t_size=$(stat -f %z "$transcript" 2>/dev/null || echo 0)
+  t_skip=$(( t_size > 3145728 ? t_size / 65536 - 48 : 0 ))
+  task=$(dd if="$transcript" bs=65536 skip="$t_skip" 2>/dev/null \
+    | grep '"type":"user"' | grep -v '"tool_result"' \
+    | sed -E 's/"data":"[^"]{200,}"/"data":""/g' \
+    | jq -Rnr '[inputs | fromjson? | select(.type=="user" and (.isMeta // false | not))
+               | .message.content
+               | (if type=="string" then .
+                  else (map(select(.type?=="text") | .text) | join(" ")) end)
+               | gsub("\\[Image #\\d+\\]"; "") | gsub("\\s+"; " ") | sub("^ "; "")
+               | select(length > 0 and (startswith("<") | not))]
+              | last // empty
+              | if length > 120 then .[0:120] + "…" else . end' 2>/dev/null)
 fi
 
 # Везде показываем ОСТАТОК, а не расход: вопрос всегда «сколько ещё есть»,
@@ -155,32 +157,32 @@ parts=""
 
 # Директория
 if [ -n "$short_cwd" ]; then
-  parts="${parts}$(printf '\033[0;36m')${short_cwd}$(printf '\033[0m')"
+  parts="${parts}${ESC}[0;36m${short_cwd}${ESC}[0m"
 fi
 
 # Ветка и версия проекта
 if [ -n "$git_branch" ]; then
-  parts="${parts} $(printf '\033[38;5;108m')${git_branch}$(printf '\033[0m')"
+  parts="${parts} ${ESC}[38;5;108m${git_branch}${ESC}[0m"
 fi
 if [ -n "$proj_ver" ]; then
-  parts="${parts} $(printf '\033[38;5;245m')${proj_ver}$(printf '\033[0m')"
+  parts="${parts} ${ESC}[38;5;245m${proj_ver}${ESC}[0m"
 fi
 
 # Модель
 if [ -n "$model" ] && [ "$model" != "—" ]; then
-  [ -n "$parts" ] && parts="${parts} $(printf '\033[0;37m')│$(printf '\033[0m') "
-  parts="${parts}$(printf '\033[0;33m')${model}$(printf '\033[0m')"
+  [ -n "$parts" ] && parts="${parts} ${ESC}[0;37m│${ESC}[0m "
+  parts="${parts}${ESC}[0;33m${model}${ESC}[0m"
 fi
 
 # Версия Claude Code
 if [ -n "$version" ]; then
-  parts="${parts} $(printf '\033[0;90m')v${version}$(printf '\033[0m')"
+  parts="${parts} ${ESC}[0;90mv${version}${ESC}[0m"
 fi
 
 # Названия ведёр — как в окне Usage: ctx — контекст сессии, 5h — Current
 # session, all — All models (это seven_day из входа), fable — ведро Fable.
-lbl=$(printf '\033[38;5;245m')   # названия — спокойным серым, но читаемым
-off=$(printf '\033[0m')
+lbl="${ESC}[38;5;245m"   # названия — спокойным серым, но читаемым
+off="${ESC}[0m"
 # Ширина шкалы — 10 клеток: клетка = ровно 10%, полоска сходится с цифрой без
 # пересчёта. При некратной десяти ширине округление врёт до половины клетки.
 gauge_w=10
@@ -208,7 +210,7 @@ fi
 
 # Токены текущего запроса
 if [ -n "$input_tokens" ]; then
-  parts="${parts} $(printf '\033[38;5;240m')(${input_tokens}t)$(printf '\033[0m')"
+  parts="${parts} ${ESC}[38;5;240m(${input_tokens}t)${ESC}[0m"
 fi
 
 # Имя сессии не показываем: Claude Code сочиняет его из ПЕРВОГО сообщения
@@ -217,26 +219,26 @@ fi
 
 # Агент
 if [ -n "$agent_name" ]; then
-  [ -n "$parts" ] && parts="${parts} $(printf '\033[0;37m')│$(printf '\033[0m') "
-  parts="${parts}$(printf '\033[0;95m')agent:${agent_name}$(printf '\033[0m')"
+  [ -n "$parts" ] && parts="${parts} ${ESC}[0;37m│${ESC}[0m "
+  parts="${parts}${ESC}[0;95magent:${agent_name}${ESC}[0m"
 fi
 
 # Vim режим
 if [ -n "$vim_mode" ]; then
-  [ -n "$parts" ] && parts="${parts} $(printf '\033[0;37m')│$(printf '\033[0m') "
+  [ -n "$parts" ] && parts="${parts} ${ESC}[0;37m│${ESC}[0m "
   if [ "$vim_mode" = "INSERT" ]; then
-    vim_color=$(printf '\033[0;32m')
+    vim_color="${ESC}[0;32m"
   else
-    vim_color=$(printf '\033[0;33m')
+    vim_color="${ESC}[0;33m"
   fi
-  parts="${parts}${vim_color}${vim_mode}$(printf '\033[0m')"
+  parts="${parts}${vim_color}${vim_mode}${ESC}[0m"
 fi
 
 # Шкалы просятся СПРАВА в той же строке, но лезут туда только если помещаются
 # целиком: иначе терминал переносит их посреди полоски, и шкала разваливается
 # на две половины. Не влезли — уходят на свою строку целиком.
 if [ -n "$bars" ]; then
-  sep=" $(printf '\033[38;5;240m')│$(printf '\033[0m') "
+  sep=" ${ESC}[38;5;240m│${ESC}[0m "
   if [ "$(( $(vislen "$parts") + 3 + $(vislen "$bars") ))" -le "$cols" ]; then
     parts="${parts}${sep}${bars}"
     bars=""
@@ -246,5 +248,5 @@ fi
 printf '%s' "$parts"
 [ -n "$bars" ] && printf '\n%s' "$bars"
 if [ -n "$task" ]; then
-  printf '\n%s❯ %s%s' "$(printf '\033[0;97m')" "$task" "$(printf '\033[0m')"
+  printf '\n%s❯ %s%s' "${ESC}[0;97m" "$task" "${ESC}[0m"
 fi
