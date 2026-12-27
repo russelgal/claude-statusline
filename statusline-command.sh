@@ -64,6 +64,8 @@ seven_pct=\(.rate_limits.seven_day.used_percentage // "")
 version=\(.version // "")
 vim_mode=\(.vim.mode // "")
 agent_name=\(.agent.name // "")
+session_id=\(.session_id // "")
+session_name=\(.session_name // "")
 transcript=\(.transcript_path // "")"' 2>/dev/null)"
 
 # Рабочая директория (сокращаем HOME до ~)
@@ -248,9 +250,14 @@ if [ -n "$input_tokens" ]; then
   parts="${parts} ${ESC}[38;5;240m(${input_tokens}t)${ESC}[0m"
 fi
 
-# Имя сессии не показываем: Claude Code сочиняет его из ПЕРВОГО сообщения
-# и больше не меняет, так что через полчаса оно врёт про то, чем занимаемся.
-# Актуальное положение дел даёт блок задачи в конце строки.
+# Имя сессии — то, под которым её видят соседние сессии (project-80 и т. п.).
+# Во вход оно попадает не всегда, поэтому сначала берём из ~/.claude/sessions.
+if [ -n "$session_id" ]; then
+  s_file=$(grep -ls "\"sessionId\":\"$session_id\"" "$HOME"/.claude/sessions/*.json 2>/dev/null | tail -1)
+  s_name=""
+  [ -n "$s_file" ] && s_name=$(jq -r '.name // empty' "$s_file" 2>/dev/null)
+  [ -n "$s_name" ] && session_name=$s_name
+fi
 
 # Агент
 if [ -n "$agent_name" ]; then
@@ -282,6 +289,10 @@ fi
 
 printf '%s' "$parts"
 [ -n "$bars" ] && printf '\n%s' "$bars"
-if [ -n "$task" ]; then
-  printf '\n%s❯ %s%s' "${ESC}[0;97m" "$task" "${ESC}[0m"
+# Последняя строка: имя сессии и текущая задача
+if [ -n "$session_name$task" ]; then
+  printf '\n'
+  [ -n "$session_name" ] && printf '%s%s%s ' "${ESC}[1;36m" "$session_name" "${ESC}[0m"
+  [ -n "$task" ] && printf '%s❯ %s%s' "${ESC}[0;97m" "$task" "${ESC}[0m"
 fi
+exit 0
